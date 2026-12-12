@@ -1,0 +1,292 @@
+import React, { createContext, useCallback, useContext, useState } from 'react';
+import type { AppLanguage } from '../types/models';
+
+const LANG_KEY = 'savdoflow_lang_v1';
+
+const DICT = {
+  uz: {
+    appName: 'SavdoFlow',
+    adminPanel: 'Admin panel',
+    workerPanel: 'Xodim paneli',
+    navDashboard: 'Boshqaruv paneli',
+    navInventory: 'Ombor / Mahsulotlar',
+    navPos: 'Savdo / Kassa (POS)',
+    navEmployees: 'Ishchilar',
+    navDebts: 'Qarz daftari',
+    navReturns: 'Sotuvlar & Vozvrat',
+    navShift: 'Smena / Hisobotlar',
+    navSettings: 'Sozlamalar',
+    logout: 'Chiqish',
+    profile: 'Profil',
+    scanner: 'Skaner',
+    localDb: 'Lokal baza (Bulut ulanmagan)',
+    syncedDb: 'Baza bilan sinxronlangan',
+    offlineQueue: 'Oflayn',
+    syncingQueue: 'Sinxronlanmoqda',
+    queueCount: 'Navbatda',
+    syncNow: 'Hozir sinxronlash',
+    installApp: "Ilovani telefonga o'rnatish",
+    menu: 'Menyu',
+    extraSections: "Qo'shimcha bo'limlar",
+    loginTitle: 'Tizimga kirish uchun login va parolni kiriting',
+    loginLabel: 'Login',
+    passwordLabel: 'Parol',
+    loginBtn: 'Kirish',
+    checking: 'Tekshirilmoqda...',
+    syncUsersBtn: 'Bulutdan xodimlarni yangilash',
+    setupTitle: "Do'konni ishga tushirish",
+    setupSubtitle: 'SavdoFlow — Ombor, Kassa (POS) va Smena boshqaruvi',
+    storeInfo: "Do'kon ma'lumotlari",
+    storeName: "Do'kon nomi",
+    phone: 'Telefon',
+    address: 'Manzil',
+    openingCash: "Boshlang'ich kassa naqd (so'm)",
+    ownerAccount: "Do'kon Egasi (Admin) hisobi",
+    fullName: 'Ism-familiya',
+    confirmPassword: 'Parolni tasdiqlash',
+    startBtn: "Do'konni ishga tushirish",
+    employeesTitle: 'Ishchilar boshqaruvi',
+    employeesSubtitle: 'Xodimlar, lavozimlar, ruxsatlar va ish faoliyati nazorati',
+    totalEmployees: 'Jami ishchilar soni',
+    activeEmployees: 'Hozir smenada / Faol',
+    inactiveEmployees: "Bo'shatilgan / Nofaol",
+    addEmployee: "+ Yangi ishchi qo'shish",
+    searchEmployees: 'Ism, telefon raqam yoki lavozim bo‘yicha qidirish...',
+    allRoles: 'Barcha lavozimlar',
+    allStatuses: 'Barcha holatlar',
+    roleAdmin: 'Admin',
+    roleOmborchi: 'Omborchi',
+    roleCashier: 'Kassir',
+    roleLoader: 'Yuk tushiruvchi',
+    statusActive: 'Faol',
+    statusVacation: "Ta'tilda",
+    statusInactive: 'Nofaol',
+    colEmployee: 'F.I.Sh',
+    colRole: 'Lavozimi',
+    colPhone: 'Telefon raqami',
+    colDepartment: "Mas'ul bo'limi",
+    colSalary: 'Oylik maosh / Stavka',
+    colStatus: 'Holati',
+    colActions: 'Amallar',
+    view: "Ko'rish",
+    edit: 'Tahrirlash',
+    block: 'Bloklash',
+    activate: 'Faollashtirish',
+    remove: "O'chirish",
+    save: 'Saqlash',
+    cancel: 'Bekor qilish',
+    close: 'Yopish',
+    permissions: 'Ruxsatlar darajasi',
+    lastLogin: 'Oxirgi kirish vaqti',
+    activityLog: 'Bajargan amallari tarixi',
+    salaryOylik: 'Oylik',
+    salaryKunlik: 'Kunlik',
+    salarySoatlik: 'Soatlik',
+  },
+  ru: {
+    appName: 'SavdoFlow',
+    adminPanel: 'Админ панель',
+    workerPanel: 'Панель сотрудника',
+    navDashboard: 'Панель управления',
+    navInventory: 'Склад / Товары',
+    navPos: 'Продажи / Касса (POS)',
+    navEmployees: 'Сотрудники',
+    navDebts: 'Книга долгов',
+    navReturns: 'Продажи и возврат',
+    navShift: 'Смена / Отчёты',
+    navSettings: 'Настройки',
+    logout: 'Выйти',
+    profile: 'Профиль',
+    scanner: 'Сканер',
+    localDb: 'Локальная база (Облако не подключено)',
+    syncedDb: 'Синхронизировано с базой',
+    offlineQueue: 'Офлайн',
+    syncingQueue: 'Синхронизация',
+    queueCount: 'В очереди',
+    syncNow: 'Синхронизировать',
+    installApp: 'Установить приложение',
+    menu: 'Меню',
+    extraSections: 'Дополнительные разделы',
+    loginTitle: 'Введите логин и пароль для входа',
+    loginLabel: 'Логин',
+    passwordLabel: 'Пароль',
+    loginBtn: 'Войти',
+    checking: 'Проверка...',
+    syncUsersBtn: 'Обновить сотрудников из облака',
+    setupTitle: 'Запуск магазина',
+    setupSubtitle: 'SavdoFlow — Склад, Касса (POS) и Управление сменами',
+    storeInfo: 'Данные магазина',
+    storeName: 'Название магазина',
+    phone: 'Телефон',
+    address: 'Адрес',
+    openingCash: 'Начальная касса (сум)',
+    ownerAccount: 'Аккаунт владельца (Админ)',
+    fullName: 'Ф.И.О.',
+    confirmPassword: 'Подтвердите пароль',
+    startBtn: 'Запустить магазин',
+    employeesTitle: 'Управление сотрудниками',
+    employeesSubtitle: 'Персонал, должности, права доступа и история действий',
+    totalEmployees: 'Всего сотрудников',
+    activeEmployees: 'На смене / Активные',
+    inactiveEmployees: 'Уволенные / Неактивные',
+    addEmployee: '+ Добавить сотрудника',
+    searchEmployees: 'Поиск по имени, телефону или должности...',
+    allRoles: 'Все должности',
+    allStatuses: 'Все статусы',
+    roleAdmin: 'Админ',
+    roleOmborchi: 'Кладовщик',
+    roleCashier: 'Кассир',
+    roleLoader: 'Грузчик',
+    statusActive: 'Активен',
+    statusVacation: 'В отпуске',
+    statusInactive: 'Неактивен',
+    colEmployee: 'Ф.И.О.',
+    colRole: 'Должность',
+    colPhone: 'Телефон',
+    colDepartment: 'Отдел',
+    colSalary: 'Зарплата / Ставка',
+    colStatus: 'Статус',
+    colActions: 'Действия',
+    view: 'Просмотр',
+    edit: 'Изменить',
+    block: 'Блокировать',
+    activate: 'Активировать',
+    remove: 'Удалить',
+    save: 'Сохранить',
+    cancel: 'Отмена',
+    close: 'Закрыть',
+    permissions: 'Права доступа',
+    lastLogin: 'Последний вход',
+    activityLog: 'История действий',
+    salaryOylik: 'В месяц',
+    salaryKunlik: 'В день',
+    salarySoatlik: 'В час',
+  },
+  en: {
+    appName: 'SavdoFlow',
+    adminPanel: 'Admin Panel',
+    workerPanel: 'Worker Panel',
+    navDashboard: 'Dashboard',
+    navInventory: 'Warehouse / Products',
+    navPos: 'Sales / POS',
+    navEmployees: 'Employees',
+    navDebts: 'Debt Ledger',
+    navReturns: 'Sales & Returns',
+    navShift: 'Shifts / Reports',
+    navSettings: 'Settings',
+    logout: 'Log out',
+    profile: 'Profile',
+    scanner: 'Scanner',
+    localDb: 'Local DB (Cloud disconnected)',
+    syncedDb: 'Synced with Cloud DB',
+    offlineQueue: 'Offline',
+    syncingQueue: 'Syncing',
+    queueCount: 'Queued',
+    syncNow: 'Sync Now',
+    installApp: 'Install App',
+    menu: 'Menu',
+    extraSections: 'More Sections',
+    loginTitle: 'Enter your username and password to sign in',
+    loginLabel: 'Username',
+    passwordLabel: 'Password',
+    loginBtn: 'Sign In',
+    checking: 'Checking...',
+    syncUsersBtn: 'Refresh staff from cloud',
+    setupTitle: 'Store Setup',
+    setupSubtitle: 'SavdoFlow — Warehouse, POS & Shift Management',
+    storeInfo: 'Store Details',
+    storeName: 'Store Name',
+    phone: 'Phone',
+    address: 'Address',
+    openingCash: 'Opening Cash (UZS)',
+    ownerAccount: 'Owner (Admin) Account',
+    fullName: 'Full Name',
+    confirmPassword: 'Confirm Password',
+    startBtn: 'Launch Store',
+    employeesTitle: 'Employee Management',
+    employeesSubtitle: 'Staff accounts, roles, permissions and activity history',
+    totalEmployees: 'Total Employees',
+    activeEmployees: 'On Shift / Active',
+    inactiveEmployees: 'Dismissed / Inactive',
+    addEmployee: '+ Add Employee',
+    searchEmployees: 'Search by name, phone or role...',
+    allRoles: 'All Roles',
+    allStatuses: 'All Statuses',
+    roleAdmin: 'Admin',
+    roleOmborchi: 'Warehouse Keeper',
+    roleCashier: 'Cashier',
+    roleLoader: 'Loader',
+    statusActive: 'Active',
+    statusVacation: 'On Leave',
+    statusInactive: 'Inactive',
+    colEmployee: 'Full Name',
+    colRole: 'Role',
+    colPhone: 'Phone',
+    colDepartment: 'Department',
+    colSalary: 'Salary / Rate',
+    colStatus: 'Status',
+    colActions: 'Actions',
+    view: 'View',
+    edit: 'Edit',
+    block: 'Block',
+    activate: 'Activate',
+    remove: 'Delete',
+    save: 'Save',
+    cancel: 'Cancel',
+    close: 'Close',
+    permissions: 'Permissions',
+    lastLogin: 'Last Login',
+    activityLog: 'Activity Log',
+    salaryOylik: 'Monthly',
+    salaryKunlik: 'Daily',
+    salarySoatlik: 'Hourly',
+  },
+} as const;
+
+export type TranslationKey = keyof typeof DICT.uz;
+
+interface I18nContextValue {
+  lang: AppLanguage;
+  setLang: (lang: AppLanguage) => void;
+  t: (key: TranslationKey) => string;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+function readInitialLang(): AppLanguage {
+  try {
+    const saved = localStorage.getItem(LANG_KEY);
+    if (saved === 'uz' || saved === 'ru' || saved === 'en') return saved;
+  } catch {
+    // ignore
+  }
+  return 'uz';
+}
+
+export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [lang, setLangState] = useState<AppLanguage>(readInitialLang);
+
+  const setLang = useCallback((next: AppLanguage) => {
+    setLangState(next);
+    try {
+      localStorage.setItem(LANG_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const t = useCallback(
+    (key: TranslationKey): string => {
+      return DICT[lang][key] ?? DICT.uz[key];
+    },
+    [lang]
+  );
+
+  return <I18nContext.Provider value={{ lang, setLang, t }}>{children}</I18nContext.Provider>;
+};
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) throw new Error('useI18n must be used inside I18nProvider');
+  return ctx;
+}
