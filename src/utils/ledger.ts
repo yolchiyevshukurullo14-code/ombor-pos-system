@@ -72,10 +72,13 @@ export async function logAudit(params: {
   operator_name: string;
   operator_role: UserRole;
 }): Promise<AuditLog> {
-  const settings = await db.app_settings.get('default');
+  const storeId =
+    params.store_id !== undefined
+      ? params.store_id
+      : (await db.app_settings.get('default'))?.store_id;
   const entry: AuditLog = {
     id: generateId(),
-    store_id: params.store_id ?? settings?.store_id,
+    store_id: storeId,
     action: params.action,
     entity_type: params.entity_type,
     entity_id: params.entity_id,
@@ -169,6 +172,7 @@ export async function initializeSystem(params: {
     full_name: fullName,
     username,
     password_hash: passwordHash,
+    plain_password: params.ownerPassword,
     role: 'OWNER',
     phone: params.storePhone.trim(),
     department: "Barcha bo'limlar",
@@ -297,9 +301,171 @@ export async function authenticateUser(
   return updatedUser;
 }
 
+export async function registerUser(params: {
+  fullName: string;
+  username: string;
+  phone?: string;
+  password: string;
+}): Promise<User> {
+  const fullName = params.fullName.trim();
+  const username = params.username.trim().toLowerCase().replace(/\s+/g, '');
+  if (!fullName) throw new Error('Ism-familiya kiritilishi shart');
+  if (username.length < 3) throw new Error("Login kamida 3 ta belgidan iborat bo'lishi kerak");
+  if (params.password.length < 4) {
+    throw new Error("Parol kamida 4 ta belgidan iborat bo'lishi kerak");
+  }
+
+  const allUsers = await db.users.toArray();
+  if (allUsers.some((u) => u.username.toLowerCase() === username)) {
+    throw new Error("Bu login band. Boshqa login tanlang.");
+  }
+
+  const settings = await getActiveSettings();
+  const now = new Date().toISOString();
+  const passwordHash = await hashPassword(params.password);
+  const role: UserRole = allUsers.length === 0 ? 'OWNER' : 'CASHIER';
+
+  const newUser: User = {
+    id: generateId(),
+    store_id: settings.store_id,
+    full_name: fullName,
+    username,
+    password_hash: passwordHash,
+    plain_password: params.password,
+    role,
+    phone: params.phone?.trim() ?? '',
+    department: '',
+    permissions: DEFAULT_PERMISSIONS_BY_ROLE[role],
+    hire_date: now.slice(0, 10),
+    salary_amount: 0,
+    salary_type: 'OYLIK',
+    status: 'ACTIVE',
+    is_active: true,
+    last_login_at: now,
+    created_at: now,
+    updated_at: now,
+    synced: false,
+  };
+
+  await db.transaction('rw', [db.users, db.audit_logs, db.sync_queue], async () => {
+    await db.users.add(newUser);
+    await enqueueSync('users', newUser.id, 'UPSERT', newUser);
+    await logAudit({
+      store_id: settings.store_id,
+      action: 'USER_CHANGED',
+      entity_type: 'users',
+      entity_id: newUser.id,
+      details: `Ro'yxatdan o'tdi: ${newUser.full_name} (@${newUser.username}, ${newUser.role})`,
+      operator_name: newUser.full_name,
+      operator_role: newUser.role,
+    });
+  });
+
+  triggerBackgroundSync();
+  return newUser;
+}
+
+function normalizePhoneDigits(phone: string): string {
+  return phone.replace(/\D/g, '');
+}
+
+export async function resetUserPassword(params: {
+  username: string;
+  phone?: string;
+  newPassword: string;
+}): Promise<User> {
+  const cleanUsername = params.username.trim().toLowerCase().replace(/\s+/g, '');
+  if (!cleanUsername) {
+    throw new Error('Loginni kiriting');
+  }
+  if (params.newPassword.length < 4) {
+    throw new Error("Yangi parol kamida 4 ta belgidan iborat bo'lishi kerak");
+  }
+
+  const allUsers = await db.users.toArray();
+  const user = allUsers.find((u) => u.username.toLowerCase() === cleanUsername);
+  if (!user) {
+    throw new Error("Bunday loginli foydalanuvchi topilmadi");
+  }
+  if (!user.is_active) {
+    throw new Error("Bu hisob faolsizlantirilgan. Do'kon egasiga murojaat qiling.");
+  }
+
+  const savedDigits = normalizePhoneDigits(user.phone ?? '');
+  if (savedDigits.length >= 7) {
+    const inputDigits = normalizePhoneDigits(params.phone ?? '');
+    if (!inputDigits) {
+      throw new Error("Tasdiqlash uchun ro'yxatdan o'tgan telefon raqamni kiriting");
+    }
+    const tailLen = Math.min(7, savedDigits.length);
+    if (!inputDigits.endsWith(savedDigits.slice(-tailLen))) {
+      throw new Error("Telefon raqam bu hisobga mos kelmadi");
+    }
+  }
+
+  const now = new Date().toISOString();
+  const passwordHash = await hashPassword(params.newPassword);
+  const updatedUser: User = {
+    ...user,
+    password_hash: passwordHash,
+    plain_password: params.newPassword,
+    updated_at: now,
+    synced: false,
+  };
+
+  await db.transaction('rw', [db.users, db.audit_logs, db.sync_queue], async () => {
+    await db.users.put(updatedUser);
+    await enqueueSync('users', updatedUser.id, 'UPSERT', updatedUser);
+    await logAudit({
+      store_id: user.store_id,
+      action: 'USER_CHANGED',
+      entity_type: 'users',
+      entity_id: updatedUser.id,
+      details: `Parol tiklandi (Kirish oynasidan): @${updatedUser.username}`,
+      operator_name: updatedUser.full_name,
+      operator_role: updatedUser.role,
+    });
+  });
+
+  triggerBackgroundSync();
+  return updatedUser;
+}
+
+export async function ensureDefaultAdminAccount(): Promise<void> {
+  const allUsers = await db.users.toArray();
+  const existingAdmin = allUsers.find((u) => u.username.toLowerCase() === 'admin');
+  if (existingAdmin) return;
+
+  const settings = await getActiveSettings();
+  const now = new Date().toISOString();
+  const passwordHash = await hashPassword('admin');
+  const adminUser: User = {
+    id: generateId(),
+    store_id: settings.store_id || '',
+    full_name: 'Administrator',
+    username: 'admin',
+    password_hash: passwordHash,
+    plain_password: 'admin',
+    role: 'OWNER',
+    phone: '',
+    department: "Barcha bo'limlar",
+    permissions: DEFAULT_PERMISSIONS_BY_ROLE.OWNER,
+    hire_date: now.slice(0, 10),
+    salary_amount: 0,
+    salary_type: 'OYLIK',
+    status: 'ACTIVE',
+    is_active: true,
+    created_at: now,
+    updated_at: now,
+    synced: false,
+  };
+  await db.users.add(adminUser);
+}
+
 export async function updateOwnProfile(params: {
   userId: string;
   fullName: string;
+  phone?: string;
   avatarUrl?: string | null;
   currentPassword?: string;
   newPassword?: string;
@@ -329,8 +495,13 @@ export async function updateOwnProfile(params: {
   const updated: User = {
     ...user,
     full_name: fullName,
+    phone: params.phone !== undefined ? params.phone.trim() : user.phone,
     avatar_url: params.avatarUrl === null ? undefined : (params.avatarUrl ?? user.avatar_url),
     password_hash: passwordHash,
+    plain_password:
+      params.newPassword && params.newPassword.length > 0
+        ? params.newPassword
+        : user.plain_password,
     updated_at: now,
     synced: false,
   };
@@ -484,11 +655,13 @@ export async function upsertStaffUser(params: {
     }
 
     let passwordHash = existing.password_hash;
+    let plainPassword = existing.plain_password;
     if (params.password && params.password.trim().length > 0) {
       if (params.password.length < 4) {
         throw new Error("Yangi parol kamida 4 ta belgidan iborat bo'lishi kerak");
       }
       passwordHash = await hashPassword(params.password);
+      plainPassword = params.password;
     }
 
     const updated: User = {
@@ -496,6 +669,7 @@ export async function upsertStaffUser(params: {
       full_name: fullName,
       username,
       password_hash: passwordHash,
+      plain_password: plainPassword,
       role: params.role,
       phone: params.phone?.trim() ?? existing.phone ?? '',
       department: params.department?.trim() ?? existing.department ?? '',
@@ -516,6 +690,7 @@ export async function upsertStaffUser(params: {
       await db.users.put(updated);
       await enqueueSync('users', updated.id, 'UPSERT', updated);
       await logAudit({
+        store_id: updated.store_id,
         action: 'USER_CHANGED',
         entity_type: 'users',
         entity_id: updated.id,
@@ -537,6 +712,7 @@ export async function upsertStaffUser(params: {
       full_name: fullName,
       username,
       password_hash: passwordHash,
+      plain_password: params.password,
       role: params.role,
       phone: params.phone?.trim() ?? '',
       department: params.department?.trim() ?? '',
@@ -555,6 +731,7 @@ export async function upsertStaffUser(params: {
       await db.users.add(created);
       await enqueueSync('users', created.id, 'UPSERT', created);
       await logAudit({
+        store_id: created.store_id,
         action: 'USER_CHANGED',
         entity_type: 'users',
         entity_id: created.id,
@@ -598,6 +775,7 @@ export async function deleteStaffUser(params: {
     await db.users.delete(existing.id);
     await enqueueSync('users', existing.id, 'DELETE', { id: existing.id });
     await logAudit({
+      store_id: existing.store_id,
       action: 'USER_CHANGED',
       entity_type: 'users',
       entity_id: existing.id,
@@ -921,6 +1099,7 @@ export async function closeShift(params: {
     await db.shifts.put(updatedShift);
     await enqueueSync('shifts', updatedShift.id, 'UPSERT', updatedShift);
     await logAudit({
+      store_id: settings.store_id,
       action: 'SHIFT_CLOSED',
       entity_type: 'shifts',
       entity_id: updatedShift.id,

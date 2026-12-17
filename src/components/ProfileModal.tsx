@@ -51,6 +51,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 }) => {
   const { showToast } = useToast();
   const [fullName, setFullName] = useState(user.full_name);
+  const [phone, setPhone] = useState(user.phone ?? '');
   const [avatarUrl, setAvatarUrl] = useState<string | null | undefined>(user.avatar_url);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -61,6 +62,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setFullName(user.full_name);
+    setPhone(user.phone ?? '');
     setAvatarUrl(user.avatar_url);
     setCurrentPassword('');
     setNewPassword('');
@@ -97,6 +99,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       await updateOwnProfile({
         userId: user.id,
         fullName,
+        phone,
         avatarUrl,
         currentPassword: currentPassword || undefined,
         newPassword: newPassword || undefined,
@@ -215,6 +218,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 text-base focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Telefon raqam (parolni tiklash uchun)
+            </label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+998 90 ..."
               className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 text-base focus:border-emerald-500 focus:outline-none"
             />
           </div>

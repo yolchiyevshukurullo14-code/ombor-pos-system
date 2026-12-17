@@ -6,6 +6,7 @@ import { DataExportTab } from '../components/settings/DataExportTab';
 import { LowStockSettingsTab } from '../components/settings/LowStockSettingsTab';
 import { ReceiptSettingsTab } from '../components/settings/ReceiptSettingsTab';
 import { ServerAndAuditTab } from '../components/settings/ServerAndAuditTab';
+import { TelegramSettingsTab } from '../components/settings/TelegramSettingsTab';
 
 interface SettingsAuditPageProps {
   role: UserRole;
@@ -21,7 +22,7 @@ export const SettingsAuditPage: React.FC<SettingsAuditPageProps> = ({
   onServerConfigChanged,
 }) => {
   const allowed = canManageSettingsAndBackup(role);
-  const [tab, setTab] = useState<'RECEIPT' | 'STOCK' | 'EXPORT' | 'SERVER'>('RECEIPT');
+  const [tab, setTab] = useState<'RECEIPT' | 'STOCK' | 'TELEGRAM' | 'EXPORT' | 'SERVER'>('RECEIPT');
 
   if (!allowed) {
     return (
@@ -44,7 +45,7 @@ export const SettingsAuditPage: React.FC<SettingsAuditPageProps> = ({
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900">Sozlamalar</h1>
           <p className="text-sm text-slate-500">
-            Chek dizayni, ombor zaxira ogohlantirishi, ma'lumotlar eksporti va server ulanishi
+            Chek dizayni, ombor zaxira ogohlantirishi, Telegram bot va ma'lumotlar eksporti
           </p>
         </div>
 
@@ -52,6 +53,7 @@ export const SettingsAuditPage: React.FC<SettingsAuditPageProps> = ({
           {[
             { id: 'RECEIPT' as const, label: 'Chek va Asosiy' },
             { id: 'STOCK' as const, label: 'Ombor zaxirasi' },
+            { id: 'TELEGRAM' as const, label: 'Telegram Bot' },
             { id: 'EXPORT' as const, label: 'Eksport & Zaxira' },
             { id: 'SERVER' as const, label: 'Server & Audit' },
           ].map((t) => (
@@ -74,6 +76,9 @@ export const SettingsAuditPage: React.FC<SettingsAuditPageProps> = ({
       )}
       {tab === 'STOCK' && (
         <LowStockSettingsTab settings={settings} operatorName={operatorName} role={role} />
+      )}
+      {tab === 'TELEGRAM' && (
+        <TelegramSettingsTab settings={settings} operatorName={operatorName} />
       )}
       {tab === 'EXPORT' && (
         <DataExportTab settings={settings} role={role} operatorName={operatorName} />

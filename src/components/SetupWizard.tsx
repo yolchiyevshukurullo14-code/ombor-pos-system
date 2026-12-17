@@ -9,9 +9,10 @@ import { useToast } from './Toast';
 
 interface SetupWizardProps {
   onComplete: (user: User) => void;
+  onBackToLogin?: () => void;
 }
 
-export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
+export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete, onBackToLogin }) => {
   const { lang, setLang, t } = useI18n();
   const { showToast } = useToast();
 
@@ -280,6 +281,16 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
             <Rocket className="w-5 h-5" />
             {submitting ? 'Tizim tayyorlanmoqda...' : "Do'konni ishga tushirish"}
           </button>
+
+          {onBackToLogin && (
+            <button
+              type="button"
+              onClick={onBackToLogin}
+              className="w-full min-h-[42px] rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50 transition"
+            >
+              Kirish oynasiga qaytish
+            </button>
+          )}
         </form>
       </div>
     </div>

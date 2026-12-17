@@ -49,6 +49,7 @@ export interface User {
   full_name: string;
   username: string;
   password_hash: string;
+  plain_password?: string;
   role: UserRole;
   phone?: string;
   department?: string;

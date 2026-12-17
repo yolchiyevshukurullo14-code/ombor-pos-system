@@ -1,10 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  Ban,
-  CheckCircle2,
   Edit3,
   Eye,
+  EyeOff,
   Phone,
   Search,
   Trash2,
@@ -17,7 +16,7 @@ import { db } from '../db/db';
 import { useI18n } from '../i18n/translations';
 import type { EmployeeStatus, User, UserRole } from '../types/models';
 import { formatUZS } from '../utils/formatters';
-import { deleteStaffUser, upsertStaffUser } from '../utils/ledger';
+import { deleteStaffUser } from '../utils/ledger';
 import { canManageEmployees, ROLE_LABELS } from '../utils/rbac';
 import { EmployeeDetailModal } from '../components/EmployeeDetailModal';
 import { EmployeeModal } from '../components/EmployeeModal';
@@ -53,6 +52,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
   const [editingEmployee, setEditingEmployee] = useState<User | null>(null);
   const [detailEmployee, setDetailEmployee] = useState<User | null>(null);
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<User | null>(null);
+  const [revealedPasswordIds, setRevealedPasswordIds] = useState<Record<string, boolean>>({});
+
+  const toggleRevealPassword = (id: string) => {
+    setRevealedPasswordIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const stats = useMemo(() => {
     const total = users.length;
@@ -92,38 +96,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
       </div>
     );
   }
-
-  const handleToggleStatus = async (emp: User) => {
-    const currentStatus: EmployeeStatus =
-      emp.status ?? (emp.is_active ? 'ACTIVE' : 'INACTIVE');
-    const nextStatus: EmployeeStatus = currentStatus === 'INACTIVE' ? 'ACTIVE' : 'INACTIVE';
-    try {
-      await upsertStaffUser({
-        existingUserId: emp.id,
-        full_name: emp.full_name,
-        username: emp.username,
-        role: emp.role,
-        phone: emp.phone,
-        department: emp.department,
-        permissions: emp.permissions,
-        hire_date: emp.hire_date,
-        salary_amount: emp.salary_amount,
-        salary_type: emp.salary_type,
-        status: nextStatus,
-        is_active: nextStatus !== 'INACTIVE',
-        operatorName,
-        operatorRole: role,
-      });
-      showToast(
-        nextStatus === 'INACTIVE'
-          ? `${emp.full_name} bloklandi`
-          : `${emp.full_name} faollashtirildi`,
-        'info'
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Xatolik', 'error');
-    }
-  };
 
   const handleConfirmDelete = async () => {
     if (!confirmDeleteUser) return;
@@ -307,8 +279,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
                     .slice(0, 2)
                     .map((p) => p[0]?.toUpperCase() ?? '')
                     .join('');
-                  const isBlocked =
-                    (u.status ?? (u.is_active ? 'ACTIVE' : 'INACTIVE')) === 'INACTIVE';
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/80">
                       <td className="px-4 py-3">
@@ -327,6 +297,30 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
                           <div>
                             <div className="font-semibold text-slate-900">{u.full_name}</div>
                             <div className="text-xs text-slate-500 font-mono">@{u.username}</div>
+                            <div className="text-[11px] text-slate-500 font-mono flex items-center gap-1 mt-0.5">
+                              <span>
+                                Parol:{' '}
+                                {u.plain_password
+                                  ? revealedPasswordIds[u.id]
+                                    ? u.plain_password
+                                    : '••••••'
+                                  : 'saqlanmagan'}
+                              </span>
+                              {u.plain_password && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRevealPassword(u.id)}
+                                  className="text-slate-400 hover:text-emerald-700 p-0.5"
+                                  title={revealedPasswordIds[u.id] ? 'Yashirish' : "Ko'rsatish"}
+                                >
+                                  {revealedPasswordIds[u.id] ? (
+                                    <EyeOff className="w-3 h-3" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -346,15 +340,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
                       <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => setDetailEmployee(u)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 inline-flex items-center gap-1"
-                          title={t('view')}
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          {t('view')}
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => {
                             setEditingEmployee(u);
                             setModalOpen(true);
@@ -367,27 +352,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleToggleStatus(u)}
-                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${
-                            isBlocked
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                              : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                          }`}
-                          title={isBlocked ? t('activate') : t('block')}
-                        >
-                          {isBlocked ? (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          ) : (
-                            <Ban className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => setConfirmDeleteUser(u)}
                           className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100 inline-flex items-center gap-1"
                           title={t('remove')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
+                          {t('remove')}
                         </button>
                       </td>
                     </tr>
@@ -413,8 +383,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
               .slice(0, 2)
               .map((p) => p[0]?.toUpperCase() ?? '')
               .join('');
-            const isBlocked =
-              (u.status ?? (u.is_active ? 'ACTIVE' : 'INACTIVE')) === 'INACTIVE';
             return (
               <div
                 key={u.id}
@@ -467,14 +435,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setDetailEmployee(u)}
-                    className="flex-1 min-h-[42px] rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 flex items-center justify-center gap-1.5"
-                  >
-                    <Eye className="w-4 h-4" />
-                    {t('view')}
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => {
                       setEditingEmployee(u);
                       setModalOpen(true);
@@ -486,21 +446,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ role, operatorName
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleToggleStatus(u)}
-                    className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center ${
-                      isBlocked
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border-amber-200 bg-amber-50 text-amber-800'
-                    }`}
-                  >
-                    {isBlocked ? <CheckCircle2 className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setConfirmDeleteUser(u)}
-                    className="min-h-[42px] px-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold flex items-center justify-center"
+                    className="flex-1 min-h-[42px] rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold flex items-center justify-center gap-1.5"
                   >
                     <Trash2 className="w-4 h-4" />
+                    {t('remove')}
                   </button>
                 </div>
               </div>

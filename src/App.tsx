@@ -3,18 +3,17 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertTriangle,
   Bell,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Cloud,
-  CloudOff,
   Download,
   Globe,
   LayoutDashboard,
   LogOut,
   Menu,
   Package,
-  RefreshCw,
+  Pencil,
   RotateCcw,
   ScanBarcode,
   Settings,
@@ -31,7 +30,7 @@ import { syncNow } from './services/syncEngine';
 import type { AppLanguage, AppSettings, PageRoute, Product, User } from './types/models';
 import { decodeProtectedBlob, encodeProtectedBlob } from './utils/auth';
 import { formatNumber, formatUZS } from './utils/formatters';
-import { computeStockMap } from './utils/ledger';
+import { authenticateUser, computeStockMap, ensureDefaultAdminAccount } from './utils/ledger';
 import { ROLE_LABELS, canAccessPage, getEffectivePermissions } from './utils/rbac';
 import { ToastProvider, useToast } from './components/Toast';
 import { SetupWizard } from './components/SetupWizard';
@@ -79,32 +78,45 @@ const AppShell: React.FC = () => {
 
   const [dbReady, setDbReady] = useState(false);
   const [sessionUserId, setSessionUserId] = useState<string | null>(() => readStoredUserId());
+  const [showSetup, setShowSetup] = useState(false);
   const [page, setPage] = useState<PageRoute>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [adminSwitchOpen, setAdminSwitchOpen] = useState(false);
+  const [adminLogin, setAdminLogin] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminSwitching, setAdminSwitching] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [readAlertKeys, setReadAlertKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('savdoflow_read_alerts_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [quickScannerOpen, setQuickScannerOpen] = useState(false);
   const [scannedResult, setScannedResult] = useState<{
     code: string;
     product: Product | null;
   } | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [serverCfgVersion, setServerCfgVersion] = useState(0);
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
-    void ensureDbReady().then(() => setDbReady(true));
+    void ensureDbReady()
+      .then(() => ensureDefaultAdminAccount())
+      .finally(() => setDbReady(true));
   }, []);
 
   const users = useLiveQuery(() => (dbReady ? db.users.toArray() : []), [dbReady]);
   const settings = useLiveQuery(() => (dbReady ? db.app_settings.get('default') : undefined), [dbReady]);
   const products = useLiveQuery(() => (dbReady ? db.products.toArray() : []), [dbReady]) ?? [];
   const movements = useLiveQuery(() => (dbReady ? db.stock_movements.toArray() : []), [dbReady]) ?? [];
-  const syncQueueCount = useLiveQuery(() => (dbReady ? db.sync_queue.count() : 0), [dbReady]) ?? 0;
 
   const stockMap = useMemo(() => computeStockMap(movements), [movements]);
 
@@ -139,60 +151,37 @@ const AppShell: React.FC = () => {
   }, []);
 
   const runCloudSync = useCallback(
-    async (notifySuccess = false) => {
+    async () => {
       if (!isSupabaseReady() || !navigator.onLine) {
-        if (notifySuccess) {
-          showToast(
-            !isSupabaseReady() ? t('localDb') : t('offlineQueue'),
-            'warning'
-          );
-        }
         return;
       }
-      setSyncing(true);
-      try {
-        const res = await syncNow();
-        if (res.error) {
-          if (notifySuccess) showToast(res.error, 'error');
-        } else if (notifySuccess) {
-          showToast(
-            `Sinxronlandi: ${res.pushed} ta yuborildi, ${res.pulled} ta yangilanish olindi`,
-            'success'
-          );
-        }
-      } finally {
-        setSyncing(false);
-      }
+      await syncNow();
     },
-    [showToast, t]
+    []
   );
 
   useEffect(() => {
     const onOnline = () => {
-      setIsOnline(true);
-      void runCloudSync(false);
+      void runCloudSync();
     };
-    const onOffline = () => setIsOnline(false);
     const onBeforeInstall = (e: BeforeInstallPromptEvent) => {
       e.preventDefault();
       setInstallPrompt(e);
     };
     window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     return () => {
       window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
   }, [runCloudSync]);
 
   useEffect(() => {
     if (!sessionUser || !cloudConfigured) return;
-    void runCloudSync(false);
+    void runCloudSync();
     const timer = setInterval(() => {
       if (navigator.onLine) {
-        void runCloudSync(false);
+        void runCloudSync();
       }
     }, 60000);
     return () => clearInterval(timer);
@@ -252,6 +241,39 @@ const AppShell: React.FC = () => {
       .map((p) => ({ product: p, stock: stockMap.get(p.id) ?? 0 }));
   }, [notificationsEnabled, products, stockMap, fallbackMinAlert]);
 
+  const readAlertKeySet = useMemo(() => new Set(readAlertKeys), [readAlertKeys]);
+  const unreadAlertsCount = useMemo(
+    () =>
+      lowStockProducts.filter(
+        ({ product, stock }) => !readAlertKeySet.has(`${product.id}:${stock}`)
+      ).length,
+    [lowStockProducts, readAlertKeySet]
+  );
+
+  const persistReadAlertKeys = useCallback((nextKeys: string[]) => {
+    const trimmed = Array.from(new Set(nextKeys)).slice(-300);
+    setReadAlertKeys(trimmed);
+    try {
+      localStorage.setItem('savdoflow_read_alerts_v1', JSON.stringify(trimmed));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const handleMarkAlertRead = useCallback(
+    (key: string) => {
+      if (readAlertKeySet.has(key)) return;
+      persistReadAlertKeys([...readAlertKeys, key]);
+    },
+    [readAlertKeySet, readAlertKeys, persistReadAlertKeys]
+  );
+
+  const handleMarkAllAlertsRead = useCallback(() => {
+    const currentKeys = lowStockProducts.map(({ product, stock }) => `${product.id}:${stock}`);
+    persistReadAlertKeys([...readAlertKeys, ...currentKeys]);
+    showToast("Barcha xabarlar o'qilgan deb belgilandi", 'success');
+  }, [lowStockProducts, readAlertKeys, persistReadAlertKeys, showToast]);
+
   const handleQuickTopbarScan = (code: string) => {
     const clean = code.trim();
     const found = products.find((p) => p.is_active && p.barcode === clean) ?? null;
@@ -271,25 +293,29 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (users.length === 0) {
-    return (
-      <SetupWizard
-        onComplete={(user) => {
-          handleSetSessionUser(user);
-          setPage(getDefaultPage(user));
-        }}
-      />
-    );
-  }
-
   if (!sessionUser) {
+    if (users.length === 0 && showSetup) {
+      return (
+        <SetupWizard
+          onBackToLogin={() => setShowSetup(false)}
+          onComplete={(user) => {
+            setShowSetup(false);
+            handleSetSessionUser(user);
+            setPage(getDefaultPage(user));
+          }}
+        />
+      );
+    }
     return (
       <AuthGate
         storeName={settings?.store_name ?? 'SavdoFlow'}
+        hasUsers={users.length > 0}
+        onOpenSetup={() => setShowSetup(true)}
         onLogin={(user) => {
+          setShowSetup(false);
           handleSetSessionUser(user);
           setPage(getDefaultPage(user));
-          void runCloudSync(false);
+          void runCloudSync();
         }}
       />
     );
@@ -324,11 +350,13 @@ const AppShell: React.FC = () => {
   const mobileBottomItems = visibleNavItems.slice(0, 4);
 
   return (
-    <div className="no-print min-h-screen flex bg-slate-100 text-slate-900">
+    <div className="no-print sf-app-bg min-h-screen flex text-slate-900">
       {/* Separate Admin Sidebar vs Worker Sidebar */}
       <aside
-        className={`hidden md:flex flex-col text-slate-100 transition-all duration-200 shrink-0 sticky top-0 h-screen ${
-          isAdminPanel ? 'bg-slate-900' : 'bg-slate-800'
+        className={`hidden md:flex flex-col text-slate-100 transition-all duration-200 shrink-0 sticky top-0 h-screen shadow-[4px_0_24px_-12px_rgba(15,23,42,0.35)] ${
+          isAdminPanel
+            ? 'bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950'
+            : 'bg-gradient-to-b from-slate-900 via-slate-800 to-slate-900'
         } ${sidebarCollapsed ? 'w-[76px]' : 'w-64'}`}
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
@@ -424,6 +452,16 @@ const AppShell: React.FC = () => {
             )}
           </button>
 
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            title={sidebarCollapsed ? "Profilni o'zgartirish" : undefined}
+            className="w-full min-h-[38px] px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-emerald-500/25 transition"
+          >
+            <Pencil className="w-3.5 h-3.5 shrink-0" />
+            {!sidebarCollapsed && <span>Profilni o'zgartirish</span>}
+          </button>
+
           {installPrompt && !sidebarCollapsed && (
             <button
               type="button"
@@ -449,7 +487,7 @@ const AppShell: React.FC = () => {
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0 pb-20 md:pb-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-5 flex items-center justify-between gap-2">
+        <header className="sticky top-0 z-30 h-16 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-3 sm:px-5 flex items-center justify-between gap-2 shadow-[0_1px_12px_-6px_rgba(15,23,42,0.08)]">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="md:hidden w-9 h-9 rounded-xl bg-slate-900 text-emerald-400 font-black text-sm flex items-center justify-center shrink-0">
               SF
@@ -495,50 +533,6 @@ const AppShell: React.FC = () => {
               ))}
             </div>
 
-            {/* Cloud Sync Status Indicator */}
-            {!cloudConfigured ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isAdminPanel) {
-                    setPage('settings');
-                  } else {
-                    showToast("Bulut serverini faqat Admin ulashi mumkin", 'info');
-                  }
-                }}
-                className="min-h-[40px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 border bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200 transition"
-              >
-                <CloudOff className="w-3.5 h-3.5 text-slate-500" />
-                <span className="hidden xl:inline">{t('localDb')}</span>
-              </button>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border ${
-                    isOnline && syncQueueCount === 0
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-amber-50 border-amber-200 text-amber-800'
-                  }`}
-                >
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden xl:inline">
-                    {!isOnline || syncQueueCount > 0
-                      ? `${isOnline ? t('syncingQueue') : t('offlineQueue')} (${t('queueCount')}: ${syncQueueCount})`
-                      : t('syncedDb')}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  disabled={syncing || !isOnline}
-                  onClick={() => void runCloudSync(true)}
-                  className="min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-slate-50 disabled:opacity-45"
-                  title={t('syncNow')}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-            )}
-
             <button
               type="button"
               onClick={() => setAlertsOpen(true)}
@@ -546,9 +540,9 @@ const AppShell: React.FC = () => {
               title="Ombor zaxira ogohlantirishlari"
             >
               <Bell className="w-4 h-4 text-slate-700" />
-              {notificationsEnabled && lowStockProducts.length > 0 && (
+              {notificationsEnabled && unreadAlertsCount > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                  {lowStockProducts.length}
+                  {unreadAlertsCount}
                 </span>
               )}
             </button>
@@ -564,7 +558,17 @@ const AppShell: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setProfileOpen(true)}
+              onClick={() => {
+                if (isAdminPanel) {
+                  setProfileOpen(true);
+                } else {
+                  setAdminError(null);
+                  setAdminLogin('');
+                  setAdminPassword('');
+                  setAdminSwitchOpen(true);
+                }
+              }}
+              title={isAdminPanel ? t('profile') : "Admin paneliga o'tish"}
               className={`min-h-[40px] pl-1.5 pr-3 rounded-xl text-xs font-bold flex items-center gap-2 border transition ${
                 isAdminPanel
                   ? 'bg-slate-900 border-slate-900 text-white hover:bg-slate-800'
@@ -592,7 +596,7 @@ const AppShell: React.FC = () => {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 p-3 sm:p-5 max-w-7xl w-full mx-auto">
+        <main key={page} className="sf-page-enter flex-1 p-3 sm:p-6 max-w-7xl w-full mx-auto">
           {page === 'dashboard' && (
             <DashboardPage
               role={activeRole}
@@ -737,7 +741,10 @@ const AppShell: React.FC = () => {
                   <div className="text-sm font-bold text-slate-900 truncate">
                     {sessionUser.full_name}
                   </div>
-                  <div className="text-xs text-slate-500">{t('profile')}</div>
+                  <div className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
+                    <Pencil className="w-3 h-3" />
+                    Profilni o'zgartirish
+                  </div>
                 </div>
               </button>
 
@@ -763,20 +770,6 @@ const AppShell: React.FC = () => {
                 );
               })}
 
-              {cloudConfigured && (
-                <button
-                  type="button"
-                  disabled={syncing || !isOnline}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void runCloudSync(true);
-                  }}
-                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-200 text-slate-800 flex items-center justify-center gap-2 text-sm font-semibold disabled:opacity-45"
-                >
-                  <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                  {t('syncNow')}
-                </button>
-              )}
               {installPrompt && (
                 <button
                   type="button"
@@ -811,6 +804,120 @@ const AppShell: React.FC = () => {
         onLogout={handleLogout}
       />
 
+      {adminSwitchOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+          onClick={() => setAdminSwitchOpen(false)}
+        >
+          <div
+            className="sf-page-enter w-full max-w-sm rounded-3xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5" />
+                </span>
+                <div>
+                  <h3 className="font-bold text-base">Admin paneliga o'tmoqchimisiz?</h3>
+                  <p className="text-[11px] text-slate-300">
+                    Login va parolingizni kiriting
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminSwitchOpen(false)}
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAdminError(null);
+                setAdminSwitching(true);
+                try {
+                  const authed = await authenticateUser(adminLogin, adminPassword);
+                  if (authed.role !== 'OWNER') {
+                    setAdminError("Bu hisobda Admin paneliga kirish huquqi yo'q!");
+                    return;
+                  }
+                  handleSetSessionUser(authed);
+                  setPage('dashboard');
+                  setAdminSwitchOpen(false);
+                  setAdminPassword('');
+                  showToast("Admin paneliga o'tildi!", 'success');
+                } catch (err) {
+                  setAdminError(
+                    err instanceof Error ? err.message : "Login yoki parol noto'g'ri"
+                  );
+                } finally {
+                  setAdminSwitching(false);
+                }
+              }}
+              className="p-5 space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Login
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={adminLogin}
+                  onChange={(e) => setAdminLogin(e.target.value.replace(/\s/g, ''))}
+                  placeholder="Login kiriting"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 text-base focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Parol
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  placeholder="Parol kiriting"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 text-base focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15 focus:outline-none"
+                />
+              </div>
+
+              {adminError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 font-medium">
+                  {adminError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={adminSwitching}
+                className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-bold text-sm hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 shadow-sm"
+              >
+                {adminSwitching ? 'Tekshirilmoqda...' : "Admin paneliga o'tish"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminSwitchOpen(false);
+                  setProfileOpen(true);
+                }}
+                className="w-full min-h-[40px] rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Mening profilimni ochish
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       <BarcodeScannerModal
         isOpen={quickScannerOpen}
         onClose={() => setQuickScannerOpen(false)}
@@ -830,15 +937,30 @@ const AppShell: React.FC = () => {
             <div className="flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-amber-400" />
-                <h3 className="font-semibold">Kam qolgan mahsulotlar</h3>
+                <h3 className="font-semibold">
+                  Xabarlar {unreadAlertsCount > 0 ? `(${unreadAlertsCount} yangi)` : ''}
+                </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setAlertsOpen(false)}
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-slate-800"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1">
+                {notificationsEnabled && unreadAlertsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllAlertsRead}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 text-xs font-semibold flex items-center gap-1 transition"
+                    title="Hammasini o'qilgan deb belgilash"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    Hammasini o'qish
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAlertsOpen(false)}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-slate-800"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
             <div className="p-4 overflow-y-auto divide-y divide-slate-100">
               {!notificationsEnabled ? (
@@ -850,26 +972,54 @@ const AppShell: React.FC = () => {
                   Hozircha kam qolgan mahsulotlar yo'q.
                 </p>
               ) : (
-                lowStockProducts.map(({ product, stock }) => (
-                  <div key={product.id} className="py-2.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-sm text-slate-900 truncate">
-                        {product.name}
-                      </div>
-                      <div className="text-xs text-slate-500">{product.category}</div>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold shrink-0 ${
-                        stock <= 0 ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                lowStockProducts.map(({ product, stock }) => {
+                  const alertKey = `${product.id}:${stock}`;
+                  const isUnread = !readAlertKeySet.has(alertKey);
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      onClick={() => handleMarkAlertRead(alertKey)}
+                      className={`w-full text-left py-2.5 px-2 rounded-xl flex items-center justify-between gap-2 transition ${
+                        isUnread ? 'bg-amber-50/70 hover:bg-amber-50' : 'hover:bg-slate-50 opacity-75'
                       }`}
                     >
-                      {formatNumber(stock)} {product.unit}
-                    </span>
-                  </div>
-                ))
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isUnread ? 'bg-rose-500' : 'bg-slate-300'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-slate-900 truncate">
+                            {product.name}
+                          </div>
+                          <div className="text-xs text-slate-500">{product.category}</div>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-bold shrink-0 ${
+                          stock <= 0 ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {formatNumber(stock)} {product.unit}
+                      </span>
+                    </button>
+                  );
+                })
               )}
             </div>
-            <div className="p-3 border-t border-slate-200 bg-slate-50 flex gap-2">
+            <div className="p-3 border-t border-slate-200 bg-slate-50 flex flex-wrap gap-2">
+              {notificationsEnabled && unreadAlertsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllAlertsRead}
+                  className="w-full min-h-[40px] rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-emerald-100 transition"
+                >
+                  <CheckCheck className="w-4 h-4" />
+                  Hammasini o'qilgan deb belgilash
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setAlertsOpen(false)}

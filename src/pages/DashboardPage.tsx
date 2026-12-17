@@ -24,6 +24,7 @@ import { computeStockMap } from '../utils/ledger';
 import { canViewCostAndProfit } from '../utils/rbac';
 import { RestockModal } from '../components/RestockModal';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { SalesAnalyticsPanel } from '../components/SalesAnalyticsPanel';
 
 interface DashboardPageProps {
   role: UserRole;
@@ -135,71 +136,83 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       {/* KPI Cards */}
       {showFinancials ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 sm:gap-4">
-          <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+          <div className="sf-surface sf-surface-hover rounded-2xl p-4 sm:p-5">
+            <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase tracking-wider">
               <span>Bugungi savdo</span>
-              <Wallet className="w-4 h-4 text-emerald-600" />
+              <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <Wallet className="w-4 h-4" />
+              </span>
             </div>
-            <div className="mt-2 text-xl font-bold text-slate-900">
+            <div className="mt-3 text-xl font-extrabold text-slate-900 tabular-nums tracking-tight">
               {formatUZS(metrics.netSalesToday)}
             </div>
-            <div className="mt-1 text-xs text-slate-500">
+            <div className="mt-1.5 text-xs text-slate-500">
               {metrics.todaySalesCount} ta chek (vozvrat ayirilgan)
             </div>
           </div>
 
-          <div className="rounded-2xl bg-emerald-950 text-white border border-emerald-900 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-emerald-300 text-xs font-semibold uppercase">
+          <div className="sf-surface-hover rounded-2xl bg-gradient-to-br from-emerald-900 via-emerald-950 to-slate-950 text-white border border-emerald-800/70 p-4 sm:p-5 shadow-[0_12px_30px_-10px_rgba(6,78,59,0.55)]">
+            <div className="flex items-center justify-between text-emerald-300 text-[11px] font-bold uppercase tracking-wider">
               <span>Sof foyda</span>
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
+              <span className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
+                <TrendingUp className="w-4 h-4" />
+              </span>
             </div>
-            <div className="mt-2 text-xl font-bold">{formatUZS(metrics.netProfitToday)}</div>
-            <div className="mt-1 text-xs text-emerald-300">Bugungi sotuv - tannarx</div>
+            <div className="mt-3 text-xl font-extrabold tabular-nums tracking-tight">
+              {formatUZS(metrics.netProfitToday)}
+            </div>
+            <div className="mt-1.5 text-xs text-emerald-300/80">Bugungi sotuv - tannarx</div>
           </div>
 
           <button
             type="button"
             onClick={() => onNavigate('inventory')}
-            className="text-left rounded-2xl bg-white border border-slate-200 p-4 shadow-sm hover:border-blue-400 transition"
+            className="sf-surface sf-surface-hover text-left rounded-2xl p-4 sm:p-5 hover:border-blue-300"
           >
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+            <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase tracking-wider">
               <span>Ombor qiymati</span>
-              <Package className="w-4 h-4 text-blue-600" />
+              <span className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <Package className="w-4 h-4" />
+              </span>
             </div>
-            <div className="mt-2 text-xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-3 text-xl font-extrabold text-slate-900 tabular-nums tracking-tight">
               {formatUZS(metrics.inventoryCostValue)}
             </div>
-            <div className="mt-1 text-xs text-slate-500">Kelish narxi bo'yicha</div>
+            <div className="mt-1.5 text-xs text-slate-500">Kelish narxi bo'yicha</div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('debts')}
-            className="text-left rounded-2xl bg-white border border-slate-200 p-4 shadow-sm hover:border-amber-400 transition"
+            className="sf-surface sf-surface-hover text-left rounded-2xl p-4 sm:p-5 hover:border-amber-300"
           >
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+            <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase tracking-wider">
               <span>Umumiy nasiya</span>
-              <Users className="w-4 h-4 text-amber-600" />
+              <span className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                <Users className="w-4 h-4" />
+              </span>
             </div>
-            <div className="mt-2 text-xl font-bold text-amber-700 tabular-nums">
+            <div className="mt-3 text-xl font-extrabold text-amber-700 tabular-nums tracking-tight">
               {formatUZS(metrics.totalDebt)}
             </div>
-            <div className="mt-1 text-xs text-slate-500">Mijozlar qarzdorligi</div>
+            <div className="mt-1.5 text-xs text-slate-500">Mijozlar qarzdorligi</div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('shift')}
-            className="text-left rounded-2xl bg-white border border-slate-200 p-4 shadow-sm hover:border-emerald-400 transition"
+            className="sf-surface sf-surface-hover text-left rounded-2xl p-4 sm:p-5 hover:border-emerald-300"
           >
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+            <div className="flex items-center justify-between text-slate-500 text-[11px] font-bold uppercase tracking-wider">
               <span>Faol smena</span>
-              <Clock className="w-4 h-4 text-emerald-600" />
+              <span className={`w-8 h-8 rounded-xl flex items-center justify-center ${openShift ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-500'}`}>
+                <Clock className="w-4 h-4" />
+              </span>
             </div>
-            <div className="mt-2 text-lg font-bold text-slate-900">
+            <div className="mt-3 text-lg font-extrabold text-slate-900 font-mono">
               {openShift ? openShift.shift_number : 'Yopiq'}
             </div>
-            <div className="mt-1 text-xs text-slate-500">
+            <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
               {openShift
                 ? `Kassa: ${formatUZS(openShift.expected_cash)}`
                 : "Smenani ochish uchun bosing"}
@@ -268,9 +281,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
       )}
 
+      {/* Kun / Hafta / Oy / Yil Savdo Statistikasi */}
+      <SalesAnalyticsPanel sales={sales} returns={returns} showFinancials={showFinancials} />
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Low Stock List */}
-        <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+        <div className="sf-surface rounded-2xl overflow-hidden">
           <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-500" />
@@ -331,7 +347,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
 
         {/* Recent Today Sales */}
-        <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+        <div className="sf-surface rounded-2xl overflow-hidden">
           <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
             <h2 className="font-bold text-slate-900">Bugungi oxirgi sotuvlar</h2>
             <button

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Clock, Copy, Lock, Play, Printer, X } from 'lucide-react';
+import { Check, Clock, Copy, Lock, Play, Printer, Send, X } from 'lucide-react';
 import { db } from '../db/db';
 import type { AppSettings, Shift, UserRole } from '../types/models';
 import { formatDateTime, formatUZS, roundMoney } from '../utils/formatters';
@@ -10,6 +10,7 @@ import {
   computeShiftBreakdown,
   openNewShift,
 } from '../utils/ledger';
+import { getTelegramConfig, isTelegramConfigured, sendTelegramMessage } from '../utils/telegram';
 import { useToast } from '../components/Toast';
 
 interface ShiftPageProps {
@@ -89,6 +90,17 @@ export const ShiftPage: React.FC<ShiftPageProps> = ({
       setDiscrepancyNote('');
       setReportModalShift(closed);
       showToast(`Smena yopildi: ${closed.shift_number}`, 'success');
+
+      const tgCfg = getTelegramConfig();
+      if (tgCfg.autoSendOnShiftClose && isTelegramConfigured(tgCfg) && closed.closed_report_text) {
+        void sendTelegramMessage(closed.closed_report_text, tgCfg).then((res) => {
+          if (res.ok) {
+            showToast('Z-Hisobot Telegramga yuborildi!', 'success');
+          } else {
+            showToast(res.error || "Telegramga yuborib bo'lmadi", 'warning');
+          }
+        });
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Smena yopishda xatolik', 'error');
     } finally {
@@ -155,7 +167,7 @@ export const ShiftPage: React.FC<ShiftPageProps> = ({
       {!openShift ? (
         <form
           onSubmit={handleOpenShift}
-          className="rounded-2xl bg-white border border-slate-200 p-6 shadow-sm max-w-lg space-y-4"
+          className="sf-surface rounded-2xl p-6 shadow-sm max-w-lg space-y-4"
         >
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
@@ -192,7 +204,7 @@ export const ShiftPage: React.FC<ShiftPageProps> = ({
         breakdown && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Live Breakdown */}
-            <div className="lg:col-span-7 rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+            <div className="lg:col-span-7 sf-surface rounded-2xl shadow-sm overflow-hidden">
               <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Clock className="w-5 h-5 text-emerald-400" />
@@ -284,7 +296,7 @@ export const ShiftPage: React.FC<ShiftPageProps> = ({
             {/* Close Shift Form */}
             <form
               onSubmit={handleCloseShift}
-              className="lg:col-span-5 rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4"
+              className="lg:col-span-5 sf-surface rounded-2xl p-4 sm:p-5 shadow-sm space-y-4"
             >
               <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                 <Lock className="w-5 h-5 text-rose-600" />
@@ -366,7 +378,7 @@ export const ShiftPage: React.FC<ShiftPageProps> = ({
       )}
 
       {/* Closed Shifts History */}
-      <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+      <div className="sf-surface rounded-2xl shadow-sm overflow-hidden">
         <div className="px-4 py-3.5 border-b border-slate-200">
           <h2 className="font-bold text-slate-900">Yopilgan smenalar tarixi ({closedShifts.length})</h2>
         </div>
@@ -434,7 +446,25 @@ export const ShiftPage: React.FC<ShiftPageProps> = ({
                   {reportModalShift.closed_report_text || 'Hisobot matni mavjud emas'}
                 </pre>
               </div>
-              <div className="p-4 border-t border-slate-200 flex gap-2">
+              <div className="p-4 border-t border-slate-200 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void sendTelegramMessage(reportModalShift.closed_report_text || '').then(
+                      (res) => {
+                        if (res.ok) {
+                          showToast('Z-Hisobot Telegramga yuborildi!', 'success');
+                        } else {
+                          showToast(res.error || "Telegramga yuborib bo'lmadi", 'error');
+                        }
+                      }
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-sky-100"
+                >
+                  <Send className="w-4 h-4" />
+                  Telegramga yuborish
+                </button>
                 <button
                   type="button"
                   onClick={() =>
