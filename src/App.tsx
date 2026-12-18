@@ -47,15 +47,22 @@ import { ShiftPage } from './pages/ShiftPage';
 import { SettingsAuditPage } from './pages/SettingsAuditPage';
 
 const SESSION_STORAGE_KEY = 'savdoflow_session_v2';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 function readStoredUserId(): string | null {
   try {
-    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY) ?? sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const decoded = decodeProtectedBlob(raw);
     if (!decoded) return null;
-    const parsed = JSON.parse(decoded) as { uid?: string };
-    return parsed.uid ?? null;
+    const parsed = JSON.parse(decoded) as { uid?: string; ts?: number };
+    if (!parsed.uid) return null;
+    if (parsed.ts && Date.now() - parsed.ts > SESSION_TTL_MS) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed.uid;
   } catch {
     return null;
   }
@@ -140,8 +147,10 @@ const AppShell: React.FC = () => {
     try {
       if (user) {
         const blob = encodeProtectedBlob(JSON.stringify({ uid: user.id, ts: Date.now() }));
-        sessionStorage.setItem(SESSION_STORAGE_KEY, blob);
+        localStorage.setItem(SESSION_STORAGE_KEY, blob);
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
       } else {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
         sessionStorage.removeItem(SESSION_STORAGE_KEY);
       }
     } catch {

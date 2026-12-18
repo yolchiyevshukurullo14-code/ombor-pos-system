@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Archive, PackagePlus, ScanBarcode, Sparkles, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Archive, Globe, Loader2, PackagePlus, ScanBarcode, Sparkles, X } from 'lucide-react';
+import { isBarcodeLookupConfigured, lookupBarcodeOnline } from '../services/barcodeLookup';
 import type { Product, UnitType, UserRole } from '../types/models';
 import {
   calcMarginPercent,
@@ -55,8 +56,44 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [initialStock, setInitialStock] = useState('0');
   const [isQuickItem, setIsQuickItem] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupHint, setLookupHint] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+
+  const handleLookupBarcode = useCallback(
+    async (rawCode: string, silentIfUnconfigured = false) => {
+      const clean = normalizeBarcode(rawCode);
+      if (clean.length < 4) return;
+      if (!isBarcodeLookupConfigured()) {
+        if (!silentIfUnconfigured) {
+          setLookupHint(
+            'Internet qidiruv uchun .env faylga VITE_FOOD_FACTS_API_URL manzilini kiriting.'
+          );
+        }
+        return;
+      }
+      setLookingUp(true);
+      setLookupHint(null);
+      try {
+        const info = await lookupBarcodeOnline(clean);
+        if (info.found && info.name) {
+          setName((prev) => (prev.trim() ? prev : info.name!));
+          if (info.category) setCategory(info.category);
+          if (info.unit) setUnit(info.unit);
+          setLookupHint(`Topildi (${info.source}): ${info.name}`);
+          showToast(`Mahsulot topildi: ${info.name}`, 'success');
+        } else {
+          setLookupHint("Internet bazasida topilmadi — nomini qo'lda kiriting.");
+        }
+      } catch {
+        setLookupHint("Internetdan qidirib bo'lmadi.");
+      } finally {
+        setLookingUp(false);
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -71,6 +108,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setInitialStock('0');
       setIsQuickItem(editingProduct.is_quick_item);
       setConfirmArchive(false);
+      setLookupHint(null);
     } else {
       setName('');
       setBarcode(prefilledBarcode ?? '');
@@ -81,8 +119,19 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setMinStockAlert(String(defaultMinStock));
       setInitialStock('0');
       setIsQuickItem(false);
+      setLookupHint(null);
+      if (prefilledBarcode) {
+        void handleLookupBarcode(prefilledBarcode, true);
+      }
     }
-  }, [isOpen, editingProduct, prefilledBarcode, defaultMinStock, existingCategories]);
+  }, [
+    isOpen,
+    editingProduct,
+    prefilledBarcode,
+    defaultMinStock,
+    existingCategories,
+    handleLookupBarcode,
+  ]);
 
   if (!isOpen) return null;
 
@@ -183,6 +232,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 />
                 <button
                   type="button"
+                  disabled={lookingUp || barcode.trim().length < 4}
+                  onClick={() => void handleLookupBarcode(barcode, false)}
+                  className="min-h-[44px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-100 disabled:opacity-45"
+                  title="Shtrix-kod orqali internetdan mahsulot nomini topish"
+                >
+                  {lookingUp ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Globe className="w-4 h-4" />
+                  )}
+                  {lookingUp ? 'Qidirilmoqda...' : 'Internetdan'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setBarcode(generateEAN13Barcode())}
                   className="min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-100"
                   title="Ichki EAN-13 shtrix-kod yaratish"
@@ -199,6 +262,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   Skaner
                 </button>
               </div>
+              {lookupHint && (
+                <p className="mt-1.5 text-xs font-medium text-emerald-700">{lookupHint}</p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -384,7 +450,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       <BarcodeScannerModal
         isOpen={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onDetected={(code) => setBarcode(code)}
+        onDetected={(code) => {
+          setBarcode(code);
+          void handleLookupBarcode(code, false);
+        }}
         title="Tovar shtrix-kodini skanerlash"
       />
     </>

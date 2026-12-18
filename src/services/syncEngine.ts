@@ -126,9 +126,16 @@ export async function pushSyncQueue(): Promise<{
         if (error) throw new Error(error.message);
       } else {
         const parsed = stripClientFields(JSON.parse(item.payload) as Record<string, unknown>);
+        const isImmutable =
+          item.table_name === 'stock_movements' || item.table_name === 'audit_logs';
         const { error } = await client
           .from(item.table_name)
-          .upsert(parsed, { onConflict: 'id' });
+          .upsert(
+            parsed,
+            isImmutable
+              ? { onConflict: 'id', ignoreDuplicates: true }
+              : { onConflict: 'id' }
+          );
         if (error) throw new Error(error.message);
       }
 

@@ -18,8 +18,11 @@ const SUPPORTED_FORMATS = [
   Html5QrcodeSupportedFormats.UPC_A,
   Html5QrcodeSupportedFormats.UPC_E,
   Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
   Html5QrcodeSupportedFormats.QR_CODE,
 ];
+
+type CameraFacing = 'environment' | 'user';
 
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   isOpen,
@@ -40,11 +43,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const continuousRef = useRef(continuous);
   continuousRef.current = continuous;
 
-  const [cameras, setCameras] = useState<Array<{ id: string; label: string }>>([]);
-  const [cameraIndex, setCameraIndex] = useState(0);
+  const [facingMode, setFacingMode] = useState<CameraFacing>('environment');
   const [torchOn, setTorchOn] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
   const [lastScannedCode, setLastScannedCode] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
 
@@ -54,6 +57,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       setLastScannedCode(null);
       setErrorMsg(null);
       setTorchOn(false);
+      setFacingMode('environment');
     }
   }, [isOpen, initialContinuous]);
 
@@ -78,72 +82,81 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     };
 
     const startScanner = async () => {
+      setStarting(true);
       setErrorMsg(null);
       setTorchOn(false);
       setTorchSupported(false);
 
+      await stopScanner();
+      if (cancelled) return;
+
+      const qr = new Html5Qrcode(regionId, {
+        formatsToSupport: SUPPORTED_FORMATS,
+        verbose: false,
+      });
+      scannerRef.current = qr;
+
+      const scanConfig = {
+        fps: 12,
+        qrbox: { width: 260, height: 150 },
+        aspectRatio: 1.333,
+      };
+
+      const onSuccess = (decodedText: string) => {
+        const code = decodedText.trim();
+        if (!code) return;
+        const now = Date.now();
+        if (
+          lastScanRef.current.code === code &&
+          now - lastScanRef.current.time < 1500
+        ) {
+          return;
+        }
+        lastScanRef.current = { code, time: now };
+        setLastScannedCode(code);
+        playScanBeep();
+        vibrateScan();
+        onDetectedRef.current(code);
+
+        if (!continuousRef.current) {
+          void stopScanner().then(() => onCloseRef.current());
+        }
+      };
+
+      const onMiss = () => {
+        // Ignore frame-by-frame decode misses
+      };
+
       try {
-        const availableCameras = await Html5Qrcode.getCameras();
-        if (cancelled) return;
-        setCameras(availableCameras);
-
-        const qr = new Html5Qrcode(regionId, {
-          formatsToSupport: SUPPORTED_FORMATS,
-          verbose: false,
-        });
-        scannerRef.current = qr;
-
-        let cameraConfig: string | MediaTrackConstraints = { facingMode: 'environment' };
-        if (availableCameras.length > 0) {
-          // Prefer rear camera on first open if cameraIndex === 0
-          if (cameraIndex === 0) {
-            const rear = availableCameras.find((c) =>
-              /back|rear|environment|orqa/i.test(c.label)
-            );
-            cameraConfig = rear ? rear.id : availableCameras[availableCameras.length - 1].id;
-          } else {
-            cameraConfig = availableCameras[cameraIndex % availableCameras.length].id;
+        try {
+          await qr.start({ facingMode: { exact: facingMode } }, scanConfig, onSuccess, onMiss);
+        } catch {
+          try {
+            await qr.start({ facingMode }, scanConfig, onSuccess, onMiss);
+          } catch {
+            const availableCameras = await Html5Qrcode.getCameras();
+            if (availableCameras.length === 0) {
+              throw new Error('Kamera topilmadi');
+            }
+            const matcher =
+              facingMode === 'environment'
+                ? /back|rear|environment|orqa/i
+                : /front|user|selfie|oldi/i;
+            const preferred = availableCameras.find((c) => matcher.test(c.label));
+            const fallbackCam =
+              preferred ??
+              (facingMode === 'environment'
+                ? availableCameras[availableCameras.length - 1]
+                : availableCameras[0]);
+            await qr.start(fallbackCam.id, scanConfig, onSuccess, onMiss);
           }
         }
-
-        await qr.start(
-          cameraConfig,
-          {
-            fps: 12,
-            qrbox: { width: 260, height: 150 },
-            aspectRatio: 1.333,
-          },
-          (decodedText) => {
-            const code = decodedText.trim();
-            if (!code) return;
-            const now = Date.now();
-            if (
-              lastScanRef.current.code === code &&
-              now - lastScanRef.current.time < 1500
-            ) {
-              return;
-            }
-            lastScanRef.current = { code, time: now };
-            setLastScannedCode(code);
-            playScanBeep();
-            vibrateScan();
-            onDetectedRef.current(code);
-
-            if (!continuousRef.current) {
-              void stopScanner().then(() => onCloseRef.current());
-            }
-          },
-          () => {
-            // Ignore frame-by-frame decode misses
-          }
-        );
 
         if (cancelled) {
           await stopScanner();
           return;
         }
 
-        // Check torch capability
         try {
           const capabilities = qr.getRunningTrackCapabilities() as MediaTrackCapabilities & {
             torch?: boolean;
@@ -162,6 +175,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             `Kamerani ishga tushirib bo'lmadi: ${message}. Pastdan kodni qo'lda kiritishingiz mumkin.`
           );
         }
+      } finally {
+        if (!cancelled) {
+          setStarting(false);
+        }
       }
     };
 
@@ -171,7 +188,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       cancelled = true;
       void stopScanner();
     };
-  }, [isOpen, cameraIndex]);
+  }, [isOpen, facingMode]);
 
   const handleToggleTorch = async () => {
     const qr = scannerRef.current;
@@ -188,8 +205,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   };
 
   const handleFlipCamera = () => {
-    if (cameras.length <= 1) return;
-    setCameraIndex((prev) => (prev + 1) % cameras.length);
+    setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
@@ -247,8 +263,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
           <div className="relative rounded-xl overflow-hidden bg-slate-950 min-h-[240px] flex items-center justify-center">
             <div id="savdoflow-qr-reader" className="w-full" />
+            <span className="absolute top-2 left-2 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 backdrop-blur-sm">
+              {facingMode === 'environment' ? 'Orqa kamera' : 'Oldi kamera'}
+            </span>
             {errorMsg && (
-              <div className="p-4 text-center text-sm text-amber-200">{errorMsg}</div>
+              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 p-4 text-center text-sm text-amber-200">
+                {errorMsg}
+              </div>
             )}
           </div>
 
@@ -256,11 +277,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <button
               type="button"
               onClick={handleFlipCamera}
-              disabled={cameras.length <= 1}
-              className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              disabled={starting}
+              className="flex-1 min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              <RefreshCw className="w-4 h-4" />
-              Kamerani almashtirish
+              <RefreshCw className={`w-4 h-4 ${starting ? 'animate-spin' : ''}`} />
+              {facingMode === 'environment' ? 'Oldi kameraga o\'tish' : 'Orqa kameraga o\'tish'}
             </button>
             <button
               type="button"
